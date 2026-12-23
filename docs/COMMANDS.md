@@ -60,7 +60,9 @@ fill=#FFFFFF ✓bound  figma:text-primary  ⇒ token: colors.textPrimary (same n
 ```
 
 `figma:` is the name in Figma. `(same name)` marks a code token that matches on **both** value and
-name: prefer it. `+N more` means the shortlist was cut at three.
+name: prefer it. Names are compared by words, so `text/primary`, `text.primary`, `textPrimary`,
+`TEXT_PRIMARY` and `text-primary` are all the same name. If your code names tokens differently from
+Figma, nothing is marked and the Figma name still prints. `+N more` means the shortlist was cut at three.
 
 Ends with up to four tallies: unbound literals, off-grid spacing in your own layout (actionable),
 off-grid spacing inside component instances (informational — the component owns it), and any values

@@ -144,6 +144,37 @@ test('a learned name prints, and the token named like it leads the shortlist', (
   assert.match(out, /✓bound  figma:content\/text-primary  ⇒ token: colors\.textPrimary \(same name\) \| colors\.text \| colors\.white \| \+1 more/);
 });
 
+// Other projects nest, case and index their tokens differently; each row is one real convention.
+for (const [style, figmaName, tokens, winner] of [
+  ['flat camelCase', 'text-primary', 'exports.colors = { a: "#FFFFFF", textPrimary: "#FFFFFF" };', 'colors.textPrimary'],
+  ['nested groups', 'text-primary', 'exports.colors = { bg: { primary: "#FFFFFF" }, text: { primary: "#FFFFFF" } };', 'colors.text.primary'],
+  ['nested in Figma, flat in code', 'text/primary', 'exports.colors = { a: "#FFFFFF", textPrimary: "#FFFFFF" };', 'colors.textPrimary'],
+  ['numeric ramp', 'color/brand/500', 'exports.colors = { red: { 500: "#FFFFFF" }, brand: { 500: "#FFFFFF" } };', 'colors.brand[500]'],
+  ['kebab-case keys', 'Surface/On Surface', 'exports.colors = { a: "#FFFFFF", "on-surface": "#FFFFFF" };', 'colors.on-surface'],
+  ['screaming snake', 'text-primary', 'exports.colors = { A: "#FFFFFF", TEXT_PRIMARY: "#FFFFFF" };', 'colors.TEXT_PRIMARY'],
+]) {
+  test(`same-name match works for ${style}`, () => {
+    const out = extractWith({ [LIB]: figmaName }, LIB, tokens);
+    assert.ok(out.includes(`⇒ token: ${winner} (same name)`), out);
+    assert.equal(out.match(/#FFFFFF.*/)[0].match(/\(same name\)/g).length, 1);
+  });
+}
+
+test('with an empty config, learning and naming still work', () => {
+  const p = setup(node('1:1', 'Root', { fills: [paint(WHITE, LIB)] }));
+  p.writeJson('figma-kit.config.json', {});
+  p.write('log.jsonl', transcript(div('1:1', 'bg-[var(--surface-page,white)]')));
+  assert.equal(p.run('figma-learn.js', ['log.jsonl']).status, 0);
+  const res = p.run('figma-extract.js', ['1:1', '--file', 'FILE']);
+  assert.equal(res.status, 0, res.out);
+  assert.match(res.stdout, /fill=#FFFFFF ✓bound  figma:surface-page\n/);
+});
+
+test('a one-word name from another group is not called the same', () => {
+  const out = extractWith({ [LIB]: 'button/primary' }, LIB, 'exports.colors = { text: { primary: "#FFFFFF" } };');
+  assert.doesNotMatch(out, /primary \(same name\)/);
+});
+
 test('a name never invents a token: the value still has to match', () => {
   const out = extractWith({ [LIB]: 'text-primary' }, LIB, 'exports.colors = { textPrimary: "#000000", white: "#FFFFFF" };');
   assert.match(out, /figma:text-primary  ⇒ token: colors\.white\n/);

@@ -274,7 +274,26 @@ for (const entry of tokenIndexSpec) {
   }
 }
 const MAX_MATCHES = 3;
-const plainName = (s) => s.replace(/[^a-z0-9]/gi, '').toLowerCase().replace(/^bg/, 'background');
+/** Any naming style → its words: `colors.text.primary`, `textPrimary`, `text-primary`, `brand[500]`. */
+const nameWords = (s) =>
+  s
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((w) => (w === 'bg' ? 'background' : w));
+/**
+ * Does this code reference end with the Figma variable's own name? Nesting differs per project, so
+ * words are compared, not spelling. A one-word name (`primary`, `500`) is shared by unrelated
+ * tokens, so it also needs its group to agree: `brand/500` is `palette.brand[500]`, not `red[500]`.
+ */
+function sameName(ref, figmaName) {
+  const all = nameWords(figmaName);
+  const last = nameWords(figmaName.split('/').pop());
+  const want = last.length > 1 ? last : all.slice(-2);
+  const have = nameWords(ref);
+  return want.length > 0 && want.every((w, i) => w === have[have.length - want.length + i]);
+}
 /**
  * Code references that produce `value`, best first, capped at three with the overflow counted. A
  * candidate named like the Figma variable leads and says so; it never bypasses the value match.
@@ -285,8 +304,7 @@ function valueMatches(value, prefer, figmaName) {
   // the others are noise; when none are, keep them all rather than hide a match.
   const named = prefer ? hit.filter((ref) => prefer.test(ref)) : [];
   const all = named.length ? named : hit;
-  const want = figmaName && plainName(figmaName.split('/').pop());
-  const same = want ? all.filter((ref) => plainName(ref.split('.').pop()) === want) : [];
+  const same = figmaName ? all.filter((ref) => sameName(ref, figmaName)) : [];
   const ordered = [...same.map((ref) => `${ref} (same name)`), ...all.filter((ref) => !same.includes(ref))];
   const shown = ordered.slice(0, Math.max(MAX_MATCHES, same.length));
   if (ordered.length > shown.length) shown.push(`+${ordered.length - shown.length} more`);
