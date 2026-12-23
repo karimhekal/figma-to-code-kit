@@ -22,13 +22,13 @@ work everywhere.
 ### `figma-extract.js` — the exact spec
 
 ```bash
-node scripts/figma-extract.js <nodeId> [--file <key>] [--screens] [--depth <n>]
+node scripts/figma-extract.js <nodeId> [--file <key>] [--screens] [--depth <n>] [--hidden]
 ```
 
-The core of the kit. Prints, for every node in the subtree: size, auto-layout (gap and padding),
-corner radius, stroke, **every** fill, and text style — each annotated `✓bound` (bound to a Figma
-variable → reference the suggested token) or `⚠LITERAL` (hardcoded in Figma → verify it was
-intended). For a component set it prints the **COMPONENT PROPERTIES** block first: every variant
+The core of the kit. Prints, for every visible node in the subtree: size, auto-layout, corner
+radius, stroke, **every** fill, effects, opacity and text style. Colours, radii, strokes and effects
+are annotated `✓bound` (bound to a Figma variable → reference the suggested token) or `⚠LITERAL`
+(hardcoded in Figma → verify it was intended). For a component set it prints the **COMPONENT PROPERTIES** block first: every variant
 axis with all its options, plus boolean, text and instance-swap props. That block is the contract
 for what "done" means.
 
@@ -58,8 +58,21 @@ bound to variables **missing from your export**. That last one is a statement ab
 not about the design or the code: the design file has moved ahead of your generated tokens. Any
 `gotchas` in your config print last.
 
-`--depth` limits how far down it walks; useful on a whole screen when you only want the top
-structure.
+How to read the layout parts:
+
+| Printed | Means |
+|---|---|
+| `354×24 FILL×HUG` | Sizing mode per axis. Nothing printed = fixed on both (or text that hugs). |
+| `justify=CENTER align=MAX` | Main-axis and cross-axis alignment. Nothing printed = start. |
+| `gap=auto justify=SPACE_BETWEEN` | Space-between. Figma's leftover gap number does not render, so it is not shown. |
+| `@80,4 pin=RIGHT/TOP` | Offset inside the parent and constraints, where auto-layout does not place the node. |
+| `radius=[TL24 TR24 BR0 BL0]` | Corners differ. `✓bound` only when every rounded corner is bound. |
+| `stroke=[T0 R0 B1 L0]px` | Per-side weights. The flag is about the stroke's *colour*, not its weight. |
+| `of "Button" props: State=Disabled, …` | The component an instance comes from, and what it is set to. |
+| `(HIDDEN)` / `(HIDDEN — shown by prop "X")` | Does not render. With a prop, it is a state of the component. |
+
+`--depth` limits how far down it walks, and prints how many layers it left out. `--hidden` expands
+hidden layers, for when you need the spec of a state that is currently switched off.
 
 > Exact resolution requires the variable map — run the token build once and it appears. Without it
 > the script says so in one `[warn]` and falls back to value matching, which is what it did before
@@ -94,7 +107,8 @@ the token you referenced. **Row scanning** (`--row`) prints the x-ranges on that
 sits, which locates an icon, a label's centre, or an edge inset as numbers instead of an impression.
 
 `--design W` interprets your coordinates in design space and scales them to the PNG (falls back to
-`design.frameWidth`). `--invert` is required on dark-mode renders, where content is *brighter*
+`design.frameWidth`). That fallback is a *screen* width: for a component render pass the component's
+own width, or the coordinates land in the wrong place. `--invert` is required on dark-mode renders, where content is *brighter*
 than the background rather than darker. `--thresh` tunes the content/background cutoff for
 low-contrast pairs.
 

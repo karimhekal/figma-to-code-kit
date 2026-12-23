@@ -29,7 +29,7 @@
     "scripts",
     "skills",
     "docs",
-    "figma.config.example.json",
+    "figma-kit.config.example.json",
     ".env.example",
     "README.md",
     "LICENSE"

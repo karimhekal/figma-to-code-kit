@@ -142,6 +142,16 @@ console.log(
       : ''),
 );
 
+// The config width describes a full SCREEN. A component render is some other width, and scaling its
+// coordinates by the screen ratio silently measures the wrong place. A device screenshot can have a
+// fractional ratio too, so this can only warn.
+if (designFromConfig && Math.abs(sx * 2 - Math.round(sx * 2)) > 0.02) {
+  console.warn(
+    `[warn] ${width}px is not a whole or half multiple of design.frameWidth (${designW}). ` +
+      'If this is a component render, pass --design <the component width> or the coordinates are wrong.',
+  );
+}
+
 if (row !== null) {
   const y = toPx(row);
   if (y < 0 || y >= height) {

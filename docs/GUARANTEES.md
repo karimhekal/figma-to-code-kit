@@ -26,8 +26,9 @@ carefully — it is that **a wrong choice becomes visible** instead of invisible
 
 ## 1. Use the real values, never an estimate
 
-**Mechanical.** `figma-extract` reads the node from Figma's API and prints size, auto-layout gap and
-padding, corner radius, stroke weight and colour, every fill, and full text metrics. The numbers are
+**Mechanical.** `figma-extract` reads the node from Figma's API and prints size and
+sizing mode, auto-layout gap, padding and alignment, per-corner radius, stroke weight and colour, every
+fill, effects, opacity, text metrics, and the variant each instance is set to. The numbers are
 read, not inferred from an image.
 
 **Catches:** the 13px gap that becomes 12. The radius rounded to "about 8". The font size nobody
@@ -38,8 +39,8 @@ instructed, and step 4 is what verifies it happened.
 
 ## 2. Reference the token, never the literal
 
-**Mechanical detection, instructed application.** Every styled **colour, radius and stroke** is
-flagged `✓bound` (Figma has a variable bound to this property) or `⚠LITERAL` (hardcoded in the design
+**Mechanical detection, instructed application.** Every styled **colour, radius, stroke
+and effect** is flagged `✓bound` (Figma has a variable bound to this property) or `⚠LITERAL` (hardcoded in the design
 file). Text metrics carry no binding flag — Figma text styles are not variables — and gap/padding
 only carry one when `tokens.spacing.tokenizedInFigma` is true.
 
