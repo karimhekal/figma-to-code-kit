@@ -81,8 +81,12 @@ When you do, say so explicitly.
 node scripts/figma-extract.js 1234:5678            # add --screens for the product file
 ```
 
-You get every node's size, auto-layout (gap/padding), radius, stroke, **every** fill, and
-text style — each annotated `✓bound` / `⚠LITERAL` with a suggested code reference.
+You get every visible node's size and sizing mode, auto-layout (gap, padding, justify, align),
+radius per corner, stroke, **every** fill, effects and text style, with `✓bound` / `⚠LITERAL` and
+a suggested code reference on the styled values. No `justify`/`align` printed means start.
+
+**Read `props:` on every instance.** It is the variant the design is showing (`State=Disabled`).
+Pass those props to the code component instead of assuming the default.
 
 **The state matrix is the contract.** For a component set the extractor prints
 `COMPONENT PROPERTIES (states & props)` first: every variant axis with all its options, plus
@@ -120,7 +124,7 @@ theming, icons, text and asset strategy lives there, because all of it is framew
 
 ```bash
 node scripts/figma-render.js 1234:5678
-node scripts/figma-pixel.js <render.png> --design <design.frameWidth> --row 388
+node scripts/figma-pixel.js <render.png> --design <width of the rendered node> --row 388
 ```
 
 Open the PNG and diff it against the build — shape, sizing, icon, spacing — **in every mode

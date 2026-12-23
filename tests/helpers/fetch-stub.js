@@ -23,7 +23,9 @@
  *   {
  *     "file":   { "name": "...", "lastModified": "2026-01-05T10:00:00Z", "version": "1" },
  *     "nodes":  "/abs/path/to/a/nodes-response.json",
- *     "images": { "1234:5678": "/abs/path/to/a.png" }
+ *     "images": { "1234:5678": "/abs/path/to/a.png" },
+ *     "nodesStatus": 429, "nodesHeaders": { "retry-after": "60" },   // optional: fail /nodes
+ *     "imageStatus": 403                                            // optional: fail downloads
  *   }
  *
  * Routes served (everything else answers 404, never a real request):
@@ -61,7 +63,7 @@ function handle(manifestPath, rawUrl) {
     const file = (manifest.images || {})[id];
     if (!file || !fs.existsSync(file)) return notFound(rawUrl);
     return new Response(fs.readFileSync(file), {
-      status: 200,
+      status: manifest.imageStatus || 200,
       headers: { 'content-type': 'image/png' },
     });
   }
@@ -71,6 +73,12 @@ function handle(manifestPath, rawUrl) {
   const nodesMatch = url.pathname.match(/^\/v1\/files\/[^/]+\/nodes$/);
   if (nodesMatch) {
     if (!manifest.nodes) return notFound(rawUrl);
+    if (manifest.nodesStatus) {
+      return new Response('{"err":"stubbed failure"}', {
+        status: manifest.nodesStatus,
+        headers: manifest.nodesHeaders || {},
+      });
+    }
     return jsonResponse(JSON.parse(fs.readFileSync(manifest.nodes, 'utf8')));
   }
 

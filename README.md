@@ -28,18 +28,30 @@ Use both — they're good at different things. But if you're picking one backbon
 
 | | This kit (REST) | Official Figma MCP |
 |---|---|---|
-| **Bound vs literal** | `boundVariables` on the nodes endpoint → every value flagged ✓bound or ⚠LITERAL | No bound-vs-literal concept in any tool contract |
+| **Bound vs literal** | `boundVariables` on the nodes endpoint → every colour, radius and stroke flagged ✓bound or ⚠LITERAL, with a tally of the literals | Visible in the generated code: a bound value is `var(--name, value)`, a hardcoded one is bare. No tally |
 | **Variant/state matrix** | `componentPropertyDefinitions` — every axis and prop enumerated | No extraction tool for it |
-| **Context cost** | A full component-set extract measured **~3k tokens** | A documented `get_design_context` response hit **351k tokens** against a 25k client cap ([issue](https://github.com/Kilo-Org/kilocode/issues/2378)) |
+| **Context cost** | About the same. See [measured](#measured-against-the-mcp) | About the same |
 | **Output framework** | Framework-agnostic data; your adapter maps it | Always React + Tailwind — [`clientFrameworks` doesn't change it](https://developers.figma.com/docs/figma-mcp-server/server-returning-web-code) |
 | **Visual verification** | Images endpoint at scale 0.01–4× → pixel-diff loop | `get_screenshot` has no documented scale or fidelity contract |
 | **Headless / CI** | Personal access token, fully scriptable | Remote server is OAuth-only; PATs rejected, no CI story |
-| **Rate limits** | 10–20 requests/**minute** | 200–600 tool calls/**day** on Dev/Full seats |
+| **Rate limits** | Per minute on Dev/Full seats; a View/Collab token can be locked out for days | Dev 200–600 calls/**day**, Full 5,000–10,000/**day** on paid plans, View/Collab 20/**month** ([limits](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/), December 2026) |
 | **Variable *names*** | Resolved **exactly** — `boundVariables` gives the variable id, the variables export gives the same id, `build-tokens` joins them into a map. No Enterprise plan, no value guessing. Needs an export on disk | ✅ `get_variable_defs` needs nothing but the file — the better answer when you have no export |
 | **Component reuse** | Config-driven instance→component map | ✅ Code Connect integration is genuinely better ([Figma's eval](https://www.figma.com/blog/the-benefits-of-code-connect-in-mcp/): −29.5% tokens, −19.6% task time) |
-| **Maintenance** | You own ~1.5k lines of scripts | Figma maintains it |
+| **Maintenance** | You own ~5k lines of scripts (~1.6k for the extract/render/measure core, the rest optional) | Figma maintains it |
 
-**The short version:** the MCP is closer to a specification viewer with a code-generation front-end. It wins on Code Connect, and on variable names when you have no variables export to join against. It loses on everything the fidelity loop actually depends on — binding detection, state enumeration, measured visual comparison, non-web frameworks, and automation.
+**The short version:** choose on workflow, not on tokens. The MCP names variables without an export, turns repeated instances into one component with props, and has Code Connect. The kit gives you your own code's token references, spacing checks against your ramp, the full state matrix, measured visual comparison, framework-neutral output that you can filter before the agent reads it, and headless use.
+
+### Measured against the MCP
+
+Three production app screens, December 2026. One run each, so treat small differences as a tie.
+
+| Screen | Kit: `figma-extract` | MCP: `get_design_context` |
+|---|---|---|
+| Bottom sheet, 68 visible layers | ~8k tokens | ~11k |
+| List screen, 141 layers | ~15k | ~14k |
+| Dense timeline, 290 layers | ~28k | ~33k |
+
+MCP figures are the growth in the session's recorded input tokens and include the screenshot (roughly 0.5k; a `figma-render` image costs the kit about the same). The first kit figure was measured the same way; the other two apply its ratio of 2.1 characters per token. Instructions are extra on both sides: roughly 8k for this kit's three skill docs, and under 7k for Figma's skill plus five tool definitions.
 
 Worth noting: the most-adopted third-party Figma MCP server ([Framelink](https://github.com/GLips/Figma-Context-MCP), ~15.7k stars) works by *wrapping the REST API and simplifying the response* — the same architecture as this kit, served over MCP. Compact structured extraction is the approach that keeps winning; this kit just gives you the pieces directly, and doesn't stop you from also pointing the MCP at the same file when you want a variable name.
 
@@ -118,7 +130,7 @@ node scripts/figma-extract.js <a-core-component-node-id>
 
 | Script | What it does |
 |---|---|
-| `figma-extract.js` | The core. Exact spec per node + ✓bound/⚠LITERAL flags + the full component state matrix + the **exact** token behind each bound value (resolved by variable id, not guessed from the value). |
+| `figma-extract.js` | The core. Exact spec per node (layout, alignment, sizing, per-corner radius, effects) + ✓bound/⚠LITERAL flags + the full component state matrix + the variant and props each instance is set to + the **exact** token behind each bound value (resolved by variable id, not guessed from the value). |
 | `figma-render.js` | Renders nodes to PNG at up to 4× for visual comparison. Retries the images API's 200-with-`{err}` render timeouts. |
 | `figma-pixel.js` | Samples composited RGB at a point, or finds content runs on a row. Turns "looks right" into a measurement. |
 | `figma-icon.js` | Exports icons as exact SVG, normalizes hex **and named** white/black to `currentColor`, upserts a name-keyed registry. |
@@ -134,7 +146,7 @@ node scripts/figma-extract.js <a-core-component-node-id>
 
 `skills/figma-to-code/` is a [Claude Code](https://claude.com/claude-code) skill (it works as plain instructions for any agent). It's deliberately split three ways so the knowledge doesn't rot:
 
-- **`core.md`** — universal Figma truths. Instance overrides beat variant labels. A `BOOLEAN_OPERATION` paints with its own fill. Extracts include hidden layers. Republished files renumber every node id. These are true against any Figma file, forever.
+- **`core.md`** — universal Figma truths. Instance overrides beat variant labels. A `BOOLEAN_OPERATION` paints with its own fill. Hidden layers are in the file but not on the screen. Republished files renumber every node id. These are true against any Figma file, forever.
 - **`adapter-react-native.md`** — framework rules. Auto-layout→flexbox, gap-never-margins, the `react-native-svg` capability boundary, artboard scaling instead of `cover`. Swap in an adapter for your framework; there's a guide for writing one.
 - **`SKILL.md`** — the spine. Reads your config, runs the Definition of Done: reuse → extract → bind → build → render & compare → gate.
 
@@ -145,7 +157,8 @@ Nothing project-specific is written in prose. That's on purpose: prose can't be 
 - **Exact variable resolution is only as current as your export.** The kit names the exact token behind a bound property without an Enterprise plan: `boundVariables` on the nodes endpoint returns the variable's *id*, every leaf of the variables export carries that *same id*, and `build-tokens` joins the two into `variable-map.generated.json` — so `⇒ token: components.checkbox.color.on ✓exact` is a fact, not a match. The catch is the export: a variable added to the design after your last export has no entry, and those show up inline and in an end-of-run tally as "missing from your export" rather than being silently mis-resolved. Re-export, re-run the token build, and they resolve. With no export at all you fall back to value matching, which ties when two tokens share a value — that is where the MCP's `get_variable_defs` is the better answer.
 - **The variables export is a manual step.** A designer exports from Figma; you drop the files in. The Variables REST API that would automate it is Enterprise-only.
 - **One battle-tested adapter.** React Native is proven. Other frameworks need an adapter written.
-- **You own the scripts.** ~1.5k lines. Figma's REST shapes evolve.
+- **You own the scripts.** ~5k lines, comments included. The core loop (extract, render, pixel, and the config and network helpers) is ~1.6k; token builds, drift detection, config checks and the font patcher are the rest, and are optional. Figma's REST shapes evolve.
+- **Big nodes print big specs.** There is no size cap: a dense screen or a component set with dozens of variants can run past 10k tokens. Extract the part you are building, or use `--depth`, which says how many layers it left out.
 
 ## Contributing
 

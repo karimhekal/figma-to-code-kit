@@ -43,8 +43,9 @@ drifting from the Figma value.
 The extractor ends with two tallies. They mean different things:
 
 - **`⚠ OFF-GRID … in YOUR layout`** — actionable. Triage each one:
-  - A **large fixed gap** (say 196) is almost always a Figma space-between layout that got
-    baked into a number. Use `justifyContent: 'space-between'`, not a token.
+  - A **large fixed gap** (say 196) is almost always a space-between layout that got baked into
+    a number. Use `justifyContent: 'space-between'`, not a token. (A real space-between prints
+    as `gap=auto` and is never flagged.)
   - A **sub-pixel value** (say 8.75) is a scaling artifact. Snap to the nearest ramp step.
   - A **genuine recurring new step** — add it to the ramp (one line) after a quick design
     check. Do this rarely; a ramp that grows on every screen is not a ramp.

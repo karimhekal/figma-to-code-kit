@@ -66,7 +66,7 @@ token scoped to the component over a mode-agnostic palette step (see `SKILL.md` 
 
 ## 5. Instances get overridden — the bound value is the truth, the name is a hint
 
-An `[INSTANCE]` keeps the source component's variant label even after the designer has
+An `[INSTANCE]` prints its variant (`props: Style=…`), but it keeps that label even after the designer has
 overridden its fill, text, radius, padding, gap or size away from that variant's defaults.
 A row labelled `Style=Tinted` can be five axes away from the tinted variant.
 
@@ -95,8 +95,10 @@ Three ways the "color" of a shape is not what the first line of the extract says
 
 ## 7. What the extract does not tell you
 
-- **Extracts include HIDDEN layers.** A node tree lists things that do not render. Render
-  the PNG and *look at it* before building anything from a tree.
+- **HIDDEN layers are listed, not specified.** The extractor prints one `(HIDDEN)` line and
+  skips the contents. `shown by prop "X"` means it is a real state of the component: re-run
+  with `--hidden` when you build that state. Without a prop it is usually a leftover draft —
+  do not build it. Still render the PNG and *look at it* before building from a tree.
 - **Layer and instance names lie.** Icon instance names survive a swap: a layer named for
   one glyph routinely contains another. Identify a glyph **visually** — crop the render —
   never by its layer name. The same applies to any name-based inference.
@@ -146,6 +148,8 @@ than re-deriving a token by hand.
   timeouts and 5xx, and `figma-render.js` retries the 200-with-error case, so a manual
   re-run loop is not your job. If a call still fails after retries, the API is genuinely
   unavailable — say so rather than working around it.
+- **A 429 asking for a long wait stops at once** and prints the wait. `(low)` means the token
+  is from a View/Collab seat. Report it; re-running does not help.
 - `figma-net.js` also owns the **one** access-token loader, tolerant of spacing and
   surrounding quotes in the env file. Never re-derive token loading in a new script: the
   classic failure is one script tolerating a quoted value and the next shipping the quotes

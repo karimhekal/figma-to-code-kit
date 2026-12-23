@@ -426,7 +426,7 @@ Two very different causes, and they are easy to confuse:
 
 - *Rate limiting.* Figma limits per token. Several scripts running at once, or one script over
   many nodes, trips a 429, and an un-retried 429 surfaces as a bogus "not found". The scripts
-  retry 429 with backoff and honour `Retry-After`, so this should be rare — but if you are running
+  retry 429 with backoff and honour a `Retry-After` of up to two minutes, so this should be rare — but if you are running
   parallel sessions against one token, serialise them and try again in a minute.
 - *The file was republished.* Every node id in a republished file is renumbered. The fix is never
   to hunt for the old id: open the current file, copy a fresh node id from the URL, and add that
@@ -447,10 +447,14 @@ a path or export name in `tokens.index` / `tokens.spacing` / `tokens.typography`
 repo any more. `node scripts/config-check.js` names the exact mismatch. Extraction keeps working
 without them — you just lose the half of the value that maps Figma to *your* code.
 
-**The extract lists layers I cannot see in the design.** The API returns **hidden layers**, and a
-component set contains every variant, most of them invisible in any given frame. This is a feature
-when you are enumerating states and a trap when you are reading a screen. Cross-check with
-`figma-render.js` — the render shows what actually paints.
+**`HTTP 429: Figma rate limit (low) — retry after ~79h`.** The token belongs to a View or Collab
+seat, whose limit is tiny and resets over days. The script stops instead of sleeping on it. Use a
+token created from a Dev or Full seat.
+
+**The extract lists layers I cannot see in the design.** Hidden layers print as a single `(HIDDEN)`
+line without their contents; `--hidden` expands them. A component set also contains every variant,
+most of them invisible in any given frame. Cross-check with `figma-render.js` — the render shows
+what actually paints.
 
 **A color I sampled doesn't match the token I used.** Sampled pixels are *composited*. A
 semi-transparent token only equals its own value in isolation; over a background it reads back as

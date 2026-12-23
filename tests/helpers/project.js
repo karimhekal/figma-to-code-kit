@@ -166,6 +166,8 @@ function createProject(opts = {}) {
         cwd: runOpts.cwd || dir,
         env,
         encoding: 'utf8',
+        // A script that sleeps (a rate-limit wait, say) must fail its test, not hang the suite.
+        timeout: 20000,
       });
       if (res.error) throw res.error;
       const stdout = stripAnsi(res.stdout || '');

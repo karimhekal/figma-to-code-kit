@@ -2,7 +2,7 @@
 /**
  * figma-extract — print the EXACT spec of a Figma node, so an agent can port it without guessing.
  *
- *   node scripts/figma-extract.js <nodeId> [--file <fileKey>] [--screens] [--depth <n>]
+ *   node scripts/figma-extract.js <nodeId> [--file <fileKey>] [--screens] [--depth <n>] [--hidden]
  *   e.g. node scripts/figma-extract.js 1234:5678
  *
  * WHY THIS EXISTS
@@ -11,9 +11,11 @@
  * This prints a compact spec of ONLY the properties that decide whether the built UI matches the
  * design — and, crucially, annotates each one with whether the design *intended* that value.
  *
- * For every node it prints: size, auto-layout (gap/padding), cornerRadius, stroke, fill (EVERY
- * paint when a shape is multi-fill — they composite, and the bottom paint alone is not what
- * renders), and text style (size/weight/lineHeight/letterSpacing). For each styled value it shows
+ * For every node it prints: size and sizing mode, position where auto-layout does not decide it,
+ * auto-layout (gap/padding/justify/align/wrap), corner radius (per corner when they differ), stroke,
+ * fill (EVERY paint when a shape is multi-fill — they composite, and the bottom paint alone is not
+ * what renders), effects, opacity, and text style. Instances also print the variant and props they
+ * are set to. Hidden layers print as one line, without their subtree (--hidden expands them). For each styled value it shows
  * whether the property is BOUND TO A FIGMA VARIABLE and suggests the matching generated token to
  * reference in code. Unbound style values are flagged ⚠LITERAL — they are hardcoded in Figma and
  * must be verified with design before they are copied into code (a hand-typed radius that nobody
@@ -78,26 +80,33 @@ let nodeId = null;
 let fileFlag = null;
 let slot = 'default';
 let depth = 99;
+let showHidden = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--file') fileFlag = argv[++i];
   else if (argv[i] === '--screens') slot = 'screens';
-  else if (argv[i] === '--depth') depth = Number(argv[++i]);
+  else if (argv[i] === '--hidden') showHidden = true;
+  else if (argv[i] === '--depth') {
+    const raw = argv[++i];
+    depth = Number(raw);
+    // NaN would fail every `depth > 0` test and print only the root, looking like an empty design.
+    if (!/^\d+$/.test(raw || '')) {
+      console.error(`--depth expects a whole number; got "${raw}".`);
+      process.exit(1);
+    }
+  }
   else nodeId = argv[i];
 }
 if (!nodeId) {
   console.error(
-    'Usage: node scripts/figma-extract.js <nodeId> [--file <fileKey>] [--screens] [--depth <n>]',
+    'Usage: node scripts/figma-extract.js <nodeId> [--file <fileKey>] [--screens] [--depth <n>] [--hidden]',
   );
   process.exit(1);
 }
 const fileKey = requireFileKey(cfg, fileFlag, slot);
 
 // ── color helpers ───────────────────────────────────────────────────────────────
-// Format ONE paint. A non-solid paint (gradient/image) has no flat color — print its type.
-function onePaint(p) {
-  if (p.type !== 'SOLID') return p.type;
-  const c = p.color;
-  const a = p.opacity != null ? p.opacity : c.a != null ? c.a : 1;
+function fmtColor(c, opacity) {
+  const a = opacity != null ? opacity : c.a != null ? c.a : 1;
   const [r, g, b] = ['r', 'g', 'b'].map((k) => Math.round(c[k] * 255));
   return a >= 0.999
     ? '#' +
@@ -107,13 +116,16 @@ function onePaint(p) {
           .toUpperCase()
     : `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
 }
-// A paint toggled off in Figma is still in the array but paints nothing.
-const hiddenMark = (p) => (p.visible === false ? ' (HIDDEN — does not render)' : '');
-// First paint only — for strokes and the TEXT summary line, where one color is representative.
-function paintColor(paints) {
-  if (!paints || !paints.length) return null;
-  return onePaint(paints[0]);
+// Format ONE paint. A gradient prints its stops; an image has no color — print its type.
+function onePaint(p) {
+  if (p.type === 'SOLID') return fmtColor(p.color, p.opacity);
+  const alpha = p.opacity != null && p.opacity < 0.999 ? ` opacity=${disp(p.opacity)}` : '';
+  if (!p.gradientStops) return p.type + alpha;
+  const stops = p.gradientStops.map((g) => `${fmtColor(g.color)} ${Math.round(g.position * 100)}%`);
+  return `${p.type}(${stops.join(', ')})${alpha}`;
 }
+// A paint toggled off in Figma is still in the array but paints nothing — so it earns no token.
+const HIDDEN_PAINT = ' (HIDDEN — does not render)';
 
 // ── variable map (variable id -> code reference) ─────────────────────────────────
 /**
@@ -238,12 +250,15 @@ for (const entry of tokenIndexSpec) {
   }
 }
 /** Up to three code references that produce `value`. Empty when nothing matches. */
-function valueMatches(value) {
-  const hit = index.get(String(value).toUpperCase());
-  return hit ? [...hit].slice(0, 3) : [];
+function valueMatches(value, prefer) {
+  const hit = [...(index.get(String(value).toUpperCase()) || [])];
+  // 8 is a radius, a gap and a font size at once. When some candidates are named for this property,
+  // the others are noise; when none are, keep them all rather than hide a match.
+  const named = prefer ? hit.filter((ref) => prefer.test(ref)) : [];
+  return (named.length ? named : hit).slice(0, 3);
 }
-function suggest(value) {
-  const hits = valueMatches(value);
+function suggest(value, prefer) {
+  const hits = valueMatches(value, prefer);
   return hits.length ? '  ⇒ token: ' + hits.join(' | ') : '';
 }
 
@@ -321,6 +336,11 @@ function suggestText(st) {
     const byLh = names.filter(([, v]) => Math.abs(v.lineHeight - lh) < 0.6);
     if (byLh.length) names = byLh;
   }
+  // A ramp that carries fontWeight can tie-break on it: styles often share size + line height.
+  if (names.length > 1 && st.fontWeight) {
+    const byWeight = names.filter(([, v]) => Number(v.fontWeight) === st.fontWeight);
+    if (byWeight.length) names = byWeight;
+  }
   if (!names.length) {
     // No style at this size means the mock is off-system. Inventing a close-enough style here is
     // how a design system quietly grows a twelfth heading size — make a human decide instead.
@@ -364,25 +384,65 @@ function aliasId(entry) {
   return entry && typeof entry.id === 'string' && entry.id ? entry.id : null;
 }
 
-/**
- * The variable id bound to ONE property. Two shapes live in `boundVariables` and mixing them up
- * silently attributes the wrong token: the paint-ish keys (`fills`, `strokes`) hold an ARRAY
- * parallel to the paint stack, so paint 2's variable is `fills[2]` — every other key
- * (`cornerRadius`, `itemSpacing`, `paddingLeft`, `strokeWeight`) holds a single alias object.
- *
- * Matching is by KEY NAME, never by position in the object: a node can bind four different
- * variables and the order Figma serializes them in is not a contract. A shorter-than-expected
- * array (an unbound paint in the stack) just yields null and falls through to value matching.
- */
-function boundVariableId(node, keys, paintIndex = 0) {
+/** The variable id bound to ONE scalar property (`itemSpacing`, `paddingLeft`, …), by key name. */
+function boundVariableId(node, keys) {
   const bv = node.boundVariables || {};
   for (const bk of Object.keys(bv)) {
     if (!keys.some((k) => bk.toLowerCase().includes(k))) continue;
-    const v = bv[bk];
-    const id = Array.isArray(v) ? aliasId(v[paintIndex]) : aliasId(v);
+    const id = aliasId(bv[bk]);
     if (id) return id;
   }
   return null;
+}
+
+/**
+ * The variable id bound to one paint's COLOR. The paint's own `boundVariables.color` is the
+ * authority. The node-level `fills`/`strokes` array is NOT parallel to the paint stack: Figma lists
+ * only the bound entries, so in `[IMAGE, SOLID]` the solid's variable sits at index 0. Use that
+ * array only where it cannot be misread: every paint is solid and there is one entry per paint.
+ */
+function paintVariableId(node, key, i) {
+  const paints = node[key] || [];
+  const own = paints[i] && paints[i].boundVariables && aliasId(paints[i].boundVariables.color);
+  if (own) return own;
+  const list = (node.boundVariables || {})[key];
+  const parallel =
+    Array.isArray(list) &&
+    list.length === paints.length &&
+    paints.every((p) => p.type === 'SOLID' && !(p.boundVariables && p.boundVariables.color));
+  return parallel ? aliasId(list[i]) : null;
+}
+
+/** true/false = the paint's color is bound/hardcoded; null = it has no color to bind (an image). */
+function paintBound(node, key, i) {
+  const p = node[key][i];
+  if (p.type === 'SOLID') return !!paintVariableId(node, key, i);
+  if (!p.gradientStops) return null;
+  return p.gradientStops.every((g) => aliasId((g.boundVariables || {}).color));
+}
+const markOf = (b) => (b === null ? '' : b ? ' ✓bound' : ' ⚠LITERAL');
+
+const CORNERS = ['TOP_LEFT', 'TOP_RIGHT', 'BOTTOM_RIGHT', 'BOTTOM_LEFT']; // rectangleCornerRadii order
+/**
+ * Corner radii with their bindings. REST nests the bindings per corner
+ * (`rectangleCornerRadii.RECTANGLE_TOP_LEFT_CORNER_RADIUS`), and omits `cornerRadius` entirely when
+ * corners differ — so a sheet rounded only at the top is invisible to anything reading that alone.
+ */
+function radiusSpec(n) {
+  const radii = n.rectangleCornerRadii || (n.cornerRadius != null ? Array(4).fill(n.cornerRadius) : null);
+  if (!radii) return null;
+  const nested = (n.boundVariables || {}).rectangleCornerRadii;
+  const single = nested ? null : boundVariableId(n, ['radius', 'corner']);
+  const ids = CORNERS.map((c) => (nested ? aliasId(nested[`RECTANGLE_${c}_CORNER_RADIUS`]) : single));
+  const uniform = radii.every((r) => r === radii[0]);
+  // A square corner needs no variable, so only rounded ones decide the flag.
+  const rounded = radii.map((r, i) => (r || uniform ? i : -1)).filter((i) => i >= 0);
+  return {
+    text: uniform ? `${disp(radii[0])}` : `[TL${disp(radii[0])} TR${disp(radii[1])} BR${disp(radii[2])} BL${disp(radii[3])}]`,
+    bound: rounded.every((i) => ids[i]),
+    values: [...new Set(rounded.map((i) => radii[i]))],
+    ids: [...new Set(rounded.map((i) => ids[i]))],
+  };
 }
 
 /**
@@ -392,14 +452,12 @@ function boundVariableId(node, keys, paintIndex = 0) {
  *           which id, tally it, and still offer the value match so the run stays useful.
  *   none  — no map, or the property isn't bound: exactly what this script did before the map.
  */
-function tokenFor(node, prop, keys, value, paintIndex) {
-  if (!variableMap) return suggest(value);
-  const id = boundVariableId(node, keys, paintIndex);
-  if (!id) return suggest(value);
+function tokenFor(node, prop, id, value, prefer) {
+  if (!variableMap || !id) return suggest(value, prefer);
   const entry = variableMap[id];
   if (entry && entry.ref) return `  ⇒ token: ${entry.ref} ✓exact`;
   staleBindings.push(`${node.name}: ${prop} → ${id}`);
-  const hits = valueMatches(value);
+  const hits = valueMatches(value, prefer);
   return (
     `  ⇒ ⚠ bound to a variable missing from your export (${id}) — re-export variables` +
     (hits.length ? `; value match: ${hits.join(' | ')}` : '')
@@ -427,15 +485,86 @@ function size(n) {
   return `${Math.round(b.width || 0)}×${Math.round(b.height || 0)}`;
 }
 
-function walk(n, ind, d, inInstance) {
+/** `354×24 FILL×HUG`. Fixed on both axes is the unmarked case, as is text that hugs its content. */
+function sizing(n) {
+  const h = n.layoutSizingHorizontal;
+  const v = n.layoutSizingVertical;
+  if (!h || !v || (h === 'FIXED' && v === 'FIXED')) return '';
+  if (n.type === 'TEXT' && h === 'HUG' && v === 'HUG') return '';
+  return ` ${h}×${v}`;
+}
+
+/** Offset inside the parent — only where auto-layout is not the thing placing the node. */
+function position(n, parent) {
+  if (!parent || parent.type === 'COMPONENT_SET') return '';
+  const abs = n.layoutPositioning === 'ABSOLUTE';
+  const auto = parent.layoutMode && parent.layoutMode !== 'NONE';
+  if ((auto && !abs) || n.type === 'VECTOR' || n.type === 'BOOLEAN_OPERATION') return '';
+  const a = n.absoluteBoundingBox;
+  const b = parent.absoluteBoundingBox;
+  if (!a || !b) return '';
+  const c = n.constraints || {};
+  const pin =
+    (c.horizontal && c.horizontal !== 'LEFT') || (c.vertical && c.vertical !== 'TOP')
+      ? ` pin=${c.horizontal}/${c.vertical}`
+      : '';
+  return ` ${abs ? 'ABSOLUTE ' : ''}@${Math.round(a.x - b.x)},${Math.round(a.y - b.y)}${pin}`;
+}
+
+let library = { components: {}, componentSets: {} }; // names behind the ids in this response
+function componentName(id) {
+  const c = library.components[id];
+  if (!c) return null;
+  const set = library.componentSets[c.componentSetId];
+  return set ? set.name : c.name;
+}
+
+/**
+ * What an instance is SET TO. Without it a disabled button prints exactly like an enabled one.
+ * TEXT and SLOT props are left out: their value is the content printed below.
+ */
+function instanceProps(n) {
+  const out = [];
+  for (const [raw, p] of Object.entries(n.componentProperties || {})) {
+    if (p.type === 'TEXT' || typeof p.value === 'object') continue;
+    const swapped = p.type === 'INSTANCE_SWAP' && library.components[p.value];
+    out.push(`${raw.split('#')[0]}=${swapped ? swapped.name : p.value}`);
+  }
+  return out.join(', ');
+}
+
+function effectLine(e, i, n) {
+  const list = (n.boundVariables || {}).effects;
+  const isBound = Object.keys(e.boundVariables || {}).length || (Array.isArray(list) && aliasId(list[i]));
+  const styled = n.styles && n.styles.effect;
+  const shadow = e.offset
+    ? ` x=${disp(e.offset.x)} y=${disp(e.offset.y)} blur=${disp(e.radius)} spread=${disp(e.spread || 0)} ${fmtColor(e.color)}`
+    : ` radius=${disp(e.radius || 0)}`;
+  // An effect STYLE is a shared definition, so it is not a loose literal even with no variable.
+  return `${e.type}${shadow}${styled ? ' ✓style' : isBound ? ' ✓bound' : ' ⚠LITERAL'}`;
+}
+
+/** Print `n` and its subtree into `out`, one entry per line. */
+function walk(n, ind, d, inInstance, parent, out) {
   const pad = '  '.repeat(ind);
+  const head = `${pad}• ${n.name} [${n.type}]`;
+  // A hidden layer does not render, and its subtree reads exactly like real spec. One line keeps
+  // the tree honest; the toggling prop is named because then it is a STATE, not a leftover draft.
+  if (n.visible === false && parent && !showHidden) {
+    const prop = (n.componentPropertyReferences || {}).visible;
+    out.push(`${head} (HIDDEN${prop ? ` — shown by prop "${prop.split('#')[0]}"` : ''})`);
+    return;
+  }
   const extra = [];
   // gap/padding inside a component instance belong to the component, not the flow you author —
   // once we enter an INSTANCE, its (and its descendants') spacing is informational, never
   // actionable.
   const dsCtx = inInstance || n.type === 'INSTANCE';
   if (n.layoutMode) {
-    const gap = n.itemSpacing || 0;
+    // Under space-between the free space IS the gap; itemSpacing is a leftover number that does
+    // not render, so it must not be suggested, flagged or snapped.
+    const autoGap = n.primaryAxisAlignItems === 'SPACE_BETWEEN';
+    const gap = autoGap ? 0 : n.itemSpacing || 0;
     const pT = n.paddingTop || 0;
     const pR = n.paddingRight || 0;
     const pB = n.paddingBottom || 0;
@@ -459,9 +588,13 @@ function walk(n, ind, d, inInstance) {
         return `${label}${disp(v)}${mark}`;
       })
       .join(' ');
-    extra.push(
-      `${n.layoutMode} gap=${disp(gap)}${gapMark}${suggestGapToken(n, gap)} pad[${padStr}]${padMark}`,
-    );
+    const gapStr = autoGap ? 'gap=auto' : `gap=${disp(gap)}${gapMark}${suggestGapToken(n, gap)}`;
+    const wrap =
+      n.layoutWrap === 'WRAP' ? ` wrap(crossGap=${disp(n.counterAxisSpacing || 0)})` : '';
+    const justify = n.primaryAxisAlignItems ? ` justify=${n.primaryAxisAlignItems}` : '';
+    const align = n.counterAxisAlignItems ? ` align=${n.counterAxisAlignItems}` : '';
+    const padding = pT || pR || pB || pL ? ` pad[${padStr}]${padMark}` : '';
+    extra.push(`${n.layoutMode} ${gapStr}${padding}${justify}${align}${wrap}`);
     // Same rule as the off-grid split below: spacing inside an instance is the component's, so an
     // unbound gap in there is not a binding YOU are missing. Only tally spacing you authored.
     if (SPACING_TOKENIZED && !dsCtx) {
@@ -485,72 +618,120 @@ function walk(n, ind, d, inInstance) {
       }
     }
   }
-  if ('cornerRadius' in n) {
-    const b = bound(n, 'radius', 'corner');
-    const note = tokenFor(n, 'cornerRadius', ['radius', 'corner'], n.cornerRadius);
-    extra.push(`radius=${n.cornerRadius}${b ? ' ✓bound' : ' ⚠LITERAL'}${note}`);
-    if (!b) literals.push(`${n.name}: cornerRadius=${n.cornerRadius}`);
+  const radius = radiusSpec(n);
+  if (radius) {
+    // Name a token only when one value and one binding cover every rounded corner.
+    const note =
+      radius.values.length === 1 && radius.ids.length === 1
+        ? tokenFor(n, 'cornerRadius', radius.ids[0], radius.values[0], /radi|corner|round/i)
+        : '';
+    extra.push(`radius=${radius.text}${markOf(radius.bound)}${note}`);
+    if (!radius.bound) literals.push(`${n.name}: cornerRadius=${radius.text}`);
   }
-  if (n.strokes && n.strokes.length && n.strokeWeight != null) {
-    const col = paintColor(n.strokes);
-    const b = bound(n, 'stroke');
-    // The COLOR is what the suggestion names, so resolve `strokes[0]` — a strokeWeight-only
-    // binding must not lend its (numeric) token to the paint on this line.
-    const note = tokenFor(n, 'stroke', ['strokes'], col, 0);
-    extra.push(`stroke=${n.strokeWeight}px ${col}${b ? ' ✓bound' : ' ⚠LITERAL'}${note}`);
-    if (!b) literals.push(`${n.name}: stroke ${col}`);
+  const sides = n.individualStrokeWeights;
+  const weight = sides
+    ? `[T${disp(sides.top)} R${disp(sides.right)} B${disp(sides.bottom)} L${disp(sides.left)}]`
+    : n.strokeWeight != null && disp(n.strokeWeight);
+  // `weight` is false only when Figma reports no weight at all; 0 is a real (invisible) stroke.
+  if (n.strokes && weight !== false) {
+    const dash = n.strokeDashes && n.strokeDashes.length ? ` dashed(${n.strokeDashes.join(',')})` : '';
+    n.strokes.forEach((p, i) => {
+      const col = onePaint(p);
+      // The flag is about the COLOR: a bound strokeWeight does not make a hardcoded color a token.
+      const b = paintBound(n, 'strokes', i);
+      if (p.visible === false) {
+        extra.push(`stroke=${weight}px ${col}${HIDDEN_PAINT}`);
+        return;
+      }
+      const note = tokenFor(n, 'stroke', paintVariableId(n, 'strokes', i), col);
+      extra.push(`stroke=${weight}px${dash} ${col}${markOf(b)}${note}`);
+      if (b === false) literals.push(`${n.name}: stroke ${col}`);
+    });
   }
   if (n.fills && n.fills.length) {
-    const b = bound(n, 'fill');
-    const bindMark = b ? ' ✓bound' : ' ⚠LITERAL';
-    if (n.fills.length === 1) {
-      const col = onePaint(n.fills[0]);
-      const note = tokenFor(n, 'fill', ['fills'], col, 0);
-      extra.push(`fill=${col}${hiddenMark(n.fills[0])}${bindMark}${note}`);
-      if (!b && col.startsWith('#')) literals.push(`${n.name}: fill ${col}`);
-    } else {
+    const multi = n.fills.length > 1;
+    if (multi) {
       // A shape can carry MULTIPLE fills, and they COMPOSITE — paints[0] is the BOTTOM layer.
       // Printing only paints[0] ships the wrong color whenever a translucent ink wash sits on top
       // of a background: the rendered result is neither paint on its own.
       extra.push(
-        `fills[${n.fills.length}] — MULTI-FILL, these composite bottom→top; no single flat color${bindMark}`,
+        `fills[${n.fills.length}] — MULTI-FILL, these composite bottom→top; no single flat color`,
       );
-      n.fills.forEach((p, i) => {
-        const col = onePaint(p);
-        const pos = i === 0 ? 'bottom' : i === n.fills.length - 1 ? 'top' : `${i + 1}`;
-        // Each paint carries its OWN binding, so resolve per index rather than reusing paint 0's.
-        const note = tokenFor(n, `fill[${i}]`, ['fills'], col, i);
-        extra.push(`  [${i}/${pos}] ${col}${hiddenMark(p)}${note}`);
-        if (!b && col.startsWith('#')) literals.push(`${n.name}: fill[${i}] ${col}`);
-      });
     }
+    n.fills.forEach((p, i) => {
+      const col = onePaint(p);
+      // Each paint carries its OWN binding, so flag and resolve per paint.
+      const b = paintBound(n, 'fills', i);
+      const label = multi ? `fill[${i}]` : 'fill';
+      const pos = i === 0 ? 'bottom' : i === n.fills.length - 1 ? 'top' : `${i + 1}`;
+      const lead = multi ? `  [${i}/${pos}] ` : 'fill=';
+      if (p.visible === false) {
+        extra.push(`${lead}${col}${HIDDEN_PAINT}`);
+        return;
+      }
+      const note = tokenFor(n, label, paintVariableId(n, 'fills', i), col);
+      extra.push(`${lead}${col}${markOf(b)}${note}`);
+      if (b === false) literals.push(`${n.name}: ${label} ${col}`);
+    });
   }
+  (n.effects || []).forEach((e, i) => {
+    if (e.visible !== false) extra.push(effectLine(e, i, n));
+  });
+  if (n.opacity != null && n.opacity < 0.999) extra.push(`opacity=${disp(n.opacity)}`);
   if (n.type === 'TEXT') {
     const s = n.style || {};
-    // `color` is the first paint only; when the node is multi-fill the full stack is listed above.
-    const more =
-      n.fills && n.fills.length > 1 ? ` (+${n.fills.length - 1} more — see fills above)` : '';
+    const opt = [
+      s.fontFamily && `font=${s.fontFamily}`,
+      s.textAlignHorizontal && s.textAlignHorizontal !== 'LEFT' && `align=${s.textAlignHorizontal}`,
+      s.textCase && s.textCase !== 'ORIGINAL' && `case=${s.textCase}`,
+      s.textDecoration && s.textDecoration !== 'NONE' && `decoration=${s.textDecoration}`,
+      s.textTruncation === 'ENDING' && `truncate${s.maxLines ? `(maxLines=${s.maxLines})` : ''}`,
+    ].filter(Boolean);
+    // The color is the fill printed just above.
     extra.push(
-      `"${n.characters}" fontSize=${s.fontSize} weight=${s.fontWeight} lineHeight=${Math.round((s.lineHeightPx || 0) * 10) / 10} letterSpacing=${Math.round((s.letterSpacing || 0) * 100) / 100} color=${paintColor(n.fills)}${more}${suggestText(s)}`,
+      `"${n.characters}" fontSize=${s.fontSize} weight=${s.fontWeight} lineHeight=${Math.round((s.lineHeightPx || 0) * 10) / 10} letterSpacing=${Math.round((s.letterSpacing || 0) * 100) / 100}${opt.length ? ' ' + opt.join(' ') : ''}${suggestText(s)}`,
     );
   }
-  console.log(
-    `${pad}• ${n.name} [${n.type}] ${size(n)}` +
-      (extra.length ? `\n${pad}    ${extra.join('\n' + pad + '    ')}` : ''),
-  );
-  if (d > 0) for (const c of n.children || []) walk(c, ind + 1, d - 1, dsCtx);
+  if (n.type === 'INSTANCE') {
+    const of = componentName(n.componentId);
+    const props = instanceProps(n);
+    if (props || (of && of !== n.name)) {
+      extra.unshift(`${of && of !== n.name ? `of "${of}" ` : ''}${props ? `props: ${props}` : ''}`.trim());
+    }
+  }
+  const off = n.visible === false ? ' (HIDDEN — does not render)' : '';
+  out.push(`${head} ${size(n)}${sizing(n)}${position(n, parent)}${off}`);
+  for (const line of extra) out.push(`${pad}    ${line}`);
+
+  const kids = n.children || [];
+  if (kids.length && d <= 0) {
+    out.push(`${pad}    … ${kids.length} child layer(s) not shown (--depth)`);
+    return;
+  }
+  for (const c of kids) walk(c, ind + 1, d - 1, dsCtx, n, out);
 }
 
 (async () => {
-  const url = `https://api.figma.com/v1/files/${fileKey}/nodes?ids=${encodeURIComponent(nodeId)}&geometry=paths`;
+  const url = `https://api.figma.com/v1/files/${fileKey}/nodes?ids=${encodeURIComponent(nodeId)}`;
   const res = await fetchRetry(url, { headers: { 'X-Figma-Token': requireFigmaToken(cfg) } });
-  const json = await res.json();
+  const json = await res.json().catch(() => ({}));
+  // 400 is Figma's answer to a malformed node id, and 404 to a wrong file key or a missing one;
+  // the rest are credentials or access, and "node not found" would send you after the wrong thing.
+  if (!res.ok && res.status !== 400) {
+    console.error(
+      `Figma API error: HTTP ${res.status} — ${json.err || json.message || res.statusText || 'no detail'}` +
+        (res.status === 403 ? '\nCheck that the token is valid and can open this file.' : '') +
+        (res.status === 404 ? `\nCheck the file key (${fileKey}).` : ''),
+    );
+    process.exit(1);
+  }
   // A node id copied out of a Figma URL uses `-` where the API uses `:` — accept both.
   const entry = json.nodes && json.nodes[nodeId.replace('-', ':')];
   if (!entry) {
     console.error('Node not found / not exportable. Response:', JSON.stringify(json).slice(0, 200));
     process.exit(1);
   }
+  library = { components: entry.components || {}, componentSets: entry.componentSets || {} };
   console.log(`\n=== ${entry.document.name} (${nodeId}) in ${fileKey} ===`);
   const spacingLegend = SPACING_TOKENIZED
     ? '        gap/pad ✓bound = bound to a spacing variable | ⚠LITERAL = hardcoded | ⚠OFF-GRID = not on the ramp\n'
@@ -565,7 +746,9 @@ function walk(n, ind, d, inInstance) {
     'Legend: ✓bound = bound to a Figma variable (reference the token) | ⚠LITERAL = hardcoded (VERIFY!)\n' +
       exactLegend +
       spacingLegend +
-      '        fills[N] = MULTI-FILL, listed bottom→top: they composite, so no single paint is the color\n',
+      '        fills[N] = MULTI-FILL, listed bottom→top: they composite, so no single paint is the color\n' +
+      '        W×H FILL×HUG = sizing per axis (none = fixed) | @x,y = offset in parent | no justify/align = start\n' +
+      `        (HIDDEN) = does not render, contents ${showHidden ? 'shown because of --hidden' : 'skipped; --hidden prints them'}\n`,
   );
   const defs = entry.document.componentPropertyDefinitions;
   if (defs && Object.keys(defs).length) {
@@ -586,7 +769,9 @@ function walk(n, ind, d, inInstance) {
     }
     console.log('');
   }
-  walk(entry.document, 0, depth, false);
+  const lines = [];
+  walk(entry.document, 0, depth, false, null, lines);
+  console.log(lines.join('\n'));
   const uniqLiterals = [...new Set(literals)];
   if (uniqLiterals.length) {
     console.log(

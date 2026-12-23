@@ -27,6 +27,7 @@ tests/
 ├── svg-normalize.test.js    the icon rewrite rules (pure functions, in-process)
 ├── build-tokens.test.js     DTCG export → token modules + the variable-map contract
 ├── figma-extract.test.js    the printout an agent builds from
+├── figma-extract-fidelity.test.js  hidden layers, instance props, layout, per-paint flags, API failures
 ├── figma-drift.test.js      export-hash tripwire + per-pixel baseline comparison
 ├── config-check.test.js     the ✓ / ⚠ / ✗ classification and its exit code
 ├── helpers/

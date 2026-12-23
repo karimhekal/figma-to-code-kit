@@ -138,7 +138,12 @@ function parseArgs(argv) {
       console.warn(`no SVG for ${id} (${name}) — check the node id and that it is in this file`);
       continue;
     }
-    let svg = await (await fetchRetry(url)).text();
+    const res = await fetchRetry(url);
+    if (!res.ok) {
+      console.warn(`could not download the SVG for ${id} (${name}): HTTP ${res.status}`);
+      continue;
+    }
+    let svg = await res.text();
     if (mono) svg = recolorToCurrentColor(svg, cfg);
 
     // A name may carry a subdirectory (`illustrations/hero`) — create it rather than failing.

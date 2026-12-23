@@ -167,7 +167,12 @@ function readRegistry(regPath) {
       console.warn(`no SVG for ${id} (${name}) — check the node id and that it is in this file`);
       continue;
     }
-    const raw = await (await fetchRetry(url)).text();
+    const res = await fetchRetry(url);
+    if (!res.ok) {
+      console.warn(`could not download the SVG for ${id} (${name}): HTTP ${res.status}`);
+      continue;
+    }
+    const raw = await res.text();
     registry[name] = normalizeIcon(raw, cfg);
     written++;
     console.log(`+ ${name}  (${id})`);

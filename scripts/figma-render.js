@@ -92,7 +92,14 @@ const outDir = out || resolvePath(cfg, cfg.paths.renderDir) || '/tmp';
       console.warn('no image for', id);
       continue;
     }
-    const buf = Buffer.from(await (await fetchRetry(imgUrl)).arrayBuffer());
+    const img = await fetchRetry(imgUrl);
+    if (!img.ok) {
+      // Saving the error body as a .png gives you a file that "exists" and fails much later.
+      console.error(`Could not download the render of ${id}: HTTP ${img.status}`);
+      process.exitCode = 1;
+      continue;
+    }
+    const buf = Buffer.from(await img.arrayBuffer());
     const file = path.join(outDir, `figma-${id.replace(':', '-')}.${format}`);
     fs.writeFileSync(file, buf);
     console.log('saved', file);

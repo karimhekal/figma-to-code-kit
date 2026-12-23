@@ -59,6 +59,8 @@ function requireFigmaToken(cfg = loadConfig()) {
   process.exit(1);
 }
 
+const MAX_RETRY_WAIT_MS = 2 * 60 * 1000;
+
 /**
  * Figma's API + image CDN time out often (UND_ERR_CONNECT_TIMEOUT) and occasionally 5xx; without
  * this every script call needed a manual re-run. Retries transport errors, 5xx and 429 with
@@ -69,7 +71,7 @@ function requireFigmaToken(cfg = loadConfig()) {
  * 429 is retried because Figma rate-limits per token: running several figma-* calls at once
  * (or one script over many nodes) trips it, and the un-retried 429 surfaced as a bogus
  * "Node not found" — indistinguishable from a genuinely dead node id. Honour `Retry-After`
- * when the response carries it, and jitter the backoff so parallel callers don't sync up.
+ * when the response carries it (up to two minutes — beyond that, fail with the wait), and jitter the backoff so parallel callers don't sync up.
  */
 async function fetchRetry(url, opts = {}, tries = 5) {
   let lastErr;
@@ -81,11 +83,27 @@ async function fetchRetry(url, opts = {}, tries = 5) {
       if (res.status === 429) {
         const after = Number(res.headers.get('retry-after'));
         retryAfterMs = Number.isFinite(after) && after > 0 ? after * 1000 : undefined;
+        // View/Collab seats get a "low" limit whose Retry-After can run to days. Sleeping on that
+        // looks like a hang, so report the real wait instead.
+        if (retryAfterMs > MAX_RETRY_WAIT_MS) {
+          const mins = Math.ceil(retryAfterMs / 60000);
+          const wait = mins < 120 ? `${mins} min` : `${(mins / 60).toFixed(1)}h`;
+          const type = res.headers.get('x-figma-rate-limit-type');
+          const err = new Error(
+            `HTTP 429: Figma rate limit${type ? ` (${type})` : ''} — retry after ~${wait}.` +
+              (type === 'low'
+                ? ' "low" is the View/Collab seat limit; use a token from a Dev or Full seat.'
+                : ''),
+          );
+          err.fatal = true;
+          throw err;
+        }
         throw new Error('HTTP 429 (rate limited)');
       }
       return res;
     } catch (e) {
       lastErr = e;
+      if (e.fatal) break;
       if (i < tries - 1) {
         const backoff = retryAfterMs ?? 600 * 2 ** i + Math.floor(Math.random() * 400);
         await new Promise((r) => setTimeout(r, backoff));

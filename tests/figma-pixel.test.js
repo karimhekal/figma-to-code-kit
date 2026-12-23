@@ -128,3 +128,16 @@ test('a row outside the image fails with the height, not a stack trace', { skip:
   assert.match(res.out, /outside the image/i);
   assert.doesNotMatch(res.out, /at Object\.|node:internal/); // no raw stack
 });
+
+test('a component render measured at the config SCREEN width is called out', { skip: NEEDS_PNGJS }, () => {
+  const p = createProject();
+  p.patchConfig((c) => {
+    c.design = { ...(c.design || {}), frameWidth: 402 };
+  });
+  putPng(p, 'part.png', pngHelpers.transparentWithBar(480, 10, 10, 20, [20, 20, 20]));
+
+  // 480px is a 240px component at 2x. Scaled as if it were a 402px screen, every x is wrong.
+  assert.match(p.run('figma-pixel.js', ['part.png', '10', '5']).stderr, /pass --design/);
+  const ok = p.run('figma-pixel.js', ['part.png', '--design', '240', '10', '5']);
+  assert.doesNotMatch(ok.stderr, /pass --design/);
+});
