@@ -52,11 +52,24 @@ Three outcomes, in descending order of trust:
 | `⇒ ⚠ bound to a variable missing from your export (id) — re-export variables` | The design has a variable your export predates. Falls back to a value match. | Re-export the variables, re-run the token build. |
 | `⇒ token: X \| Y \| Z` (no `✓exact`) | No variable map, or the property isn't bound. A **value** match — several tokens can share a value. | Treat as a shortlist; pick with design intent in mind. |
 
+When there is no map, a bound value can still print its real Figma name, learned by
+[`figma-learn.js`](#figma-learnjs--real-variable-names-without-an-export):
+
+```
+fill=#FFFFFF ✓bound  figma:text-primary  ⇒ token: colors.textPrimary (same name) | colors.text | +6 more
+```
+
+`figma:` is the name in Figma. `(same name)` marks a code token that matches on **both** value and
+name: prefer it. Names are compared by words, so `text/primary`, `text.primary`, `textPrimary`,
+`TEXT_PRIMARY` and `text-primary` are all the same name. If your code names tokens differently from
+Figma, nothing is marked and the Figma name still prints. `+N more` means the shortlist was cut at three.
+
 Ends with up to four tallies: unbound literals, off-grid spacing in your own layout (actionable),
 off-grid spacing inside component instances (informational — the component owns it), and any values
 bound to variables **missing from your export**. That last one is a statement about your *pipeline*,
-not about the design or the code: the design file has moved ahead of your generated tokens. Any
-`gotchas` in your config print last.
+not about the design or the code: the design file has moved ahead of your generated tokens. It also counts
+the variables that fit several tokens and have no known name, and prints designers' notes on the
+components in use. Any `gotchas` in your config print last.
 
 How to read the layout parts:
 
@@ -69,6 +82,8 @@ How to read the layout parts:
 | `radius=[TL24 TR24 BR0 BL0]` | Corners differ. `✓bound` only when every rounded corner is bound. |
 | `stroke=[T0 R0 B1 L0]px` | Per-side weights. The flag is about the stroke's *colour*, not its weight. |
 | `of "Button" props: State=Disabled, …` | The component an instance comes from, and what it is set to. |
+| `↻ 5× same structure, …` | The next siblings repeat: build one component. Lists everything that differs. Each one still prints in full below. |
+| `interaction: ON_CLICK → NAVIGATE "Details" 1:2` | A prototype interaction on that layer: trigger, action, destination, motion. |
 | `(HIDDEN)` / `(HIDDEN — shown by prop "X")` | Does not render. With a prop, it is a state of the component. |
 
 `--depth` limits how far down it walks, and prints how many layers it left out. `--hidden` expands
@@ -81,6 +96,28 @@ hidden layers, for when you need the spec of a state that is currently switched 
 > Value matching itself requires `tokens.index`, `tokens.spacing` and `tokens.typography`. Without
 > them the script still runs and still flags bound-vs-literal — you just lose the mapping to *your*
 > code. `[warn]` lines at the top tell you which half is off.
+
+### `figma-learn.js` — real variable names without an export
+
+```bash
+node scripts/figma-learn.js                                   # newest Claude Code transcript of this project
+node scripts/figma-learn.js <transcript.jsonl>
+node scripts/figma-learn.js <reply.txt> --file <key> [--node <nodeId>]   # one saved reply
+```
+
+REST gives a variable's id but not its name; the official MCP's `get_design_context` gives the name
+but not the id. Both identify the layer, so one reply joins the two. Call the MCP once on a screen,
+run this, and `figma-extract` prints the names from then on, on every screen that uses them.
+
+A name is saved only when the value the MCP printed equals the value REST reports, the property has
+one candidate variable, and every sighting agrees. On three production screens that gave 58 names
+with no conflicts, covering about three quarters of the variable-bound colours. The rest are mostly
+colours inside icons, which the MCP returns as image files.
+
+Names go to `paths.variableNames` (default `figma-variable-names.json`). Commit it: it holds names
+and ids only, and saves teammates the MCP calls. A variable renamed in Figma keeps its old name here
+until a newer reply is learned. A transcript is read locally and only for `get_design_context`
+replies; the only request made is the usual one to Figma's API.
 
 ### `figma-render.js` — ground truth to diff against
 

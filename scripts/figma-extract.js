@@ -121,7 +121,10 @@ function onePaint(p) {
   if (p.type === 'SOLID') return fmtColor(p.color, p.opacity);
   const alpha = p.opacity != null && p.opacity < 0.999 ? ` opacity=${disp(p.opacity)}` : '';
   if (!p.gradientStops) return p.type + alpha;
-  const stops = p.gradientStops.map((g) => `${fmtColor(g.color)} ${Math.round(g.position * 100)}%`);
+  const stops = p.gradientStops.map((g) => {
+    const name = variableName(aliasId((g.boundVariables || {}).color));
+    return `${fmtColor(g.color)}${name ? ` (figma:${name})` : ''} ${Math.round(g.position * 100)}%`;
+  });
   return `${p.type}(${stops.join(', ')})${alpha}`;
 }
 // A paint toggled off in Figma is still in the array but paints nothing — so it earns no token.
@@ -170,6 +173,27 @@ let variableMap = null; // { "VariableID:1:23": { ref, figmaPath, values } }
     );
   }
 })();
+
+// ── variable names (variable id -> the name design gave it) ──────────────────────
+/**
+ * Written by `figma-learn.js`. Weaker than the map (a Figma name is not a code reference) but it
+ * needs no export, and it settles the case that hurts: one color, three tokens, each of which goes
+ * a different way in the other theme.
+ */
+let variableNames = {};
+(function loadVariableNames() {
+  const file = resolvePath(cfg, cfg.paths.variableNames);
+  if (!file || !fs.existsSync(file)) return;
+  try {
+    variableNames = JSON.parse(fs.readFileSync(file, 'utf8')).names || {};
+  } catch (e) {
+    console.warn(`[warn] could not read the learned variable names (${rel(file)}): ${e.message}`);
+  }
+})();
+/** A local variable's id is only unique inside its file, so those are stored under the file key. */
+function variableName(id) {
+  return (id && (variableNames[id] || variableNames[`${fileKey}#${id}`])) || null;
+}
 
 // ── generated-token index (value -> code reference) ──────────────────────────────
 // The FALLBACK for anything the variable map cannot resolve: index the project's own generated
@@ -249,16 +273,45 @@ for (const entry of tokenIndexSpec) {
     console.warn(`[warn] could not index ${label} for suggestions: ${e.message}`);
   }
 }
-/** Up to three code references that produce `value`. Empty when nothing matches. */
-function valueMatches(value, prefer) {
+const MAX_MATCHES = 3;
+/** Any naming style → its words: `colors.text.primary`, `textPrimary`, `text-primary`, `brand[500]`. */
+const nameWords = (s) =>
+  s
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((w) => (w === 'bg' ? 'background' : w));
+/**
+ * Does this code reference end with the Figma variable's own name? Nesting differs per project, so
+ * words are compared, not spelling. A one-word name (`primary`, `500`) is shared by unrelated
+ * tokens, so it also needs its group to agree: `brand/500` is `palette.brand[500]`, not `red[500]`.
+ */
+function sameName(ref, figmaName) {
+  const all = nameWords(figmaName);
+  const last = nameWords(figmaName.split('/').pop());
+  const want = last.length > 1 ? last : all.slice(-2);
+  const have = nameWords(ref);
+  return want.length > 0 && want.every((w, i) => w === have[have.length - want.length + i]);
+}
+/**
+ * Code references that produce `value`, best first, capped at three with the overflow counted. A
+ * candidate named like the Figma variable leads and says so; it never bypasses the value match.
+ */
+function valueMatches(value, prefer, figmaName) {
   const hit = [...(index.get(String(value).toUpperCase()) || [])];
   // 8 is a radius, a gap and a font size at once. When some candidates are named for this property,
   // the others are noise; when none are, keep them all rather than hide a match.
   const named = prefer ? hit.filter((ref) => prefer.test(ref)) : [];
-  return (named.length ? named : hit).slice(0, 3);
+  const all = named.length ? named : hit;
+  const same = figmaName ? all.filter((ref) => sameName(ref, figmaName)) : [];
+  const ordered = [...same.map((ref) => `${ref} (same name)`), ...all.filter((ref) => !same.includes(ref))];
+  const shown = ordered.slice(0, Math.max(MAX_MATCHES, same.length));
+  if (ordered.length > shown.length) shown.push(`+${ordered.length - shown.length} more`);
+  return shown;
 }
-function suggest(value, prefer) {
-  const hits = valueMatches(value, prefer);
+function suggest(value, prefer, figmaName) {
+  const hits = valueMatches(value, prefer, figmaName);
   return hits.length ? '  ⇒ token: ' + hits.join(' | ') : '';
 }
 
@@ -377,6 +430,7 @@ function bound(node, ...keys) {
   return keys.some((k) => Object.keys(bv).some((bk) => bk.toLowerCase().includes(k)));
 }
 
+const unnamedTies = new Set(); // bound, value fits several tokens, and nobody knows its name
 const staleBindings = []; // bound to a variable id the export doesn't know about
 
 /** `{ type: 'VARIABLE_ALIAS', id }` → the id. Anything else → null. */
@@ -453,13 +507,18 @@ function radiusSpec(n) {
  *   none  — no map, or the property isn't bound: exactly what this script did before the map.
  */
 function tokenFor(node, prop, id, value, prefer) {
-  if (!variableMap || !id) return suggest(value, prefer);
+  const name = variableName(id);
+  const figma = name ? `  figma:${name}` : '';
+  if (!variableMap || !id) {
+    if (id && !name && valueMatches(value, prefer).length > 1) unnamedTies.add(id);
+    return figma + suggest(value, prefer, name);
+  }
   const entry = variableMap[id];
   if (entry && entry.ref) return `  ⇒ token: ${entry.ref} ✓exact`;
   staleBindings.push(`${node.name}: ${prop} → ${id}`);
-  const hits = valueMatches(value, prefer);
+  const hits = valueMatches(value, prefer, name);
   return (
-    `  ⇒ ⚠ bound to a variable missing from your export (${id}) — re-export variables` +
+    `${figma}  ⇒ ⚠ bound to a variable missing from your export (${id}) — re-export variables` +
     (hits.length ? `; value match: ${hits.join(' | ')}` : '')
   );
 }
@@ -469,16 +528,17 @@ function tokenFor(node, prop, id, value, prefer) {
  * step your own ramp does not have, and losing that warning would trade one signal for another.
  */
 function suggestGapToken(node, gap) {
-  if (!variableMap) return suggestSpace(gap);
   const id = boundVariableId(node, ['itemspacing']);
-  if (!id) return suggestSpace(gap);
+  const name = variableName(id);
+  const figma = name ? ` figma:${name}` : '';
+  if (!variableMap || !id) return figma + suggestSpace(gap);
   const entry = variableMap[id];
   if (entry && entry.ref) {
     const offRamp = gap && SPACE_RAMP.length && !SPACE_REF.has(gap);
     return ` ⇒ ${entry.ref} ✓exact${offRamp ? ' ⚠OFF-GRID' : ''}`;
   }
   staleBindings.push(`${node.name}: gap → ${id}`);
-  return ` ⚠ variable missing from your export (${id})${suggestSpace(gap)}`;
+  return `${figma} ⚠ variable missing from your export (${id})${suggestSpace(gap)}`;
 }
 function size(n) {
   const b = n.absoluteBoundingBox || {};
@@ -511,6 +571,7 @@ function position(n, parent) {
   return ` ${abs ? 'ABSOLUTE ' : ''}@${Math.round(a.x - b.x)},${Math.round(a.y - b.y)}${pin}`;
 }
 
+const usedComponents = new Set(); // component ids of the instances that printed
 let library = { components: {}, componentSets: {} }; // names behind the ids in this response
 function componentName(id) {
   const c = library.components[id];
@@ -542,6 +603,146 @@ function effectLine(e, i, n) {
     : ` radius=${disp(e.radius || 0)}`;
   // An effect STYLE is a shared definition, so it is not a loose literal even with no variable.
   return `${e.type}${shadow}${styled ? ' ✓style' : isBound ? ' ✓bound' : ' ⚠LITERAL'}`;
+}
+
+// ── prototype interactions ───────────────────────────────────────────────────────
+const layerNames = new Map(); // node id -> name, for naming where an interaction goes
+
+function nameLayers(n) {
+  layerNames.set(n.id, n.name);
+  (n.children || []).forEach(nameLayers);
+}
+function destinations(n, out = new Set()) {
+  if (n.visible === false && !showHidden) return out;
+  for (const i of n.interactions || []) {
+    for (const a of i.actions || []) {
+      // A CHANGE_TO target is a variant, usually in another file: not something this file can name.
+      if (a && a.destinationId && a.navigation !== 'CHANGE_TO') out.add(a.destinationId);
+    }
+  }
+  (n.children || []).forEach((c) => destinations(c, out));
+  return out;
+}
+/** Screens this node links to are outside the response; one shallow request names them all. */
+async function nameDestinations(root) {
+  nameLayers(root);
+  const missing = [...destinations(root)].filter((id) => !layerNames.has(id));
+  if (!missing.length) return;
+  try {
+    const url = `https://api.figma.com/v1/files/${fileKey}/nodes?ids=${encodeURIComponent(missing.join(','))}&depth=1`;
+    const res = await fetchRetry(url, { headers: { 'X-Figma-Token': requireFigmaToken(cfg) } }, 2);
+    const json = await res.json();
+    for (const id of missing) {
+      const doc = json.nodes && json.nodes[id] && json.nodes[id].document;
+      if (doc) layerNames.set(id, doc.name);
+    }
+  } catch {
+    /* the id alone still says where it goes */
+  }
+}
+function actionText(a) {
+  if (!a) return 'NONE';
+  if (a.type !== 'NODE') return `${a.type}${a.url ? ` ${a.url}` : ''}`;
+  const variant = library.components[a.destinationId];
+  const name = layerNames.get(a.destinationId) || (variant && variant.name);
+  const t = a.transition;
+  const motion = t
+    ? ` (${[t.type, t.direction, t.duration != null && `${Math.round(t.duration * 1000)}ms`, t.easing && t.easing.type]
+        .filter(Boolean)
+        .join(' ')})`
+    : '';
+  return `${a.navigation || 'NODE'} ${name ? `"${name}" ` : ''}${a.destinationId || '(no destination)'}${motion}`;
+}
+function interactionLines(n) {
+  return (n.interactions || [])
+    .filter((i) => i && i.trigger)
+    .map((i) => {
+      const wait = i.trigger.timeout || i.trigger.delay;
+      const when = `${i.trigger.type}${wait ? ` after ${disp(wait)}s` : ''}`;
+      return `interaction: ${when} → ${(i.actions || []).map(actionText).join(', then ') || 'NONE'}`;
+    });
+}
+
+// ── repeated siblings ────────────────────────────────────────────────────────────
+const isLayer = (line) => line.trimStart().startsWith('•');
+const layerName = (line) => line.trim().replace(/^• /, '').replace(/ \[[A-Z_]+\].*$/s, '');
+/** Quoted text stays whole; everything else splits on spaces. */
+function words(line) {
+  const text = line.trim().match(/^(".*") (fontSize=.*)$/s);
+  return text ? [text[1], ...text[2].split(' ')] : line.trim().split(' ');
+}
+/** For one line position across all siblings: just the part that is not shared. */
+function differingParts(lines) {
+  const all = lines.map(words);
+  const shortest = Math.min(...all.map((w) => w.length));
+  let head = 0;
+  while (head < shortest && all.every((w) => w[head] === all[0][head])) head++;
+  let tail = 0;
+  while (tail < shortest - head && all.every((w) => w[w.length - 1 - tail] === all[0][all[0].length - 1 - tail])) tail++;
+  return all.map((w) => w.slice(head, w.length - tail).join(' ').replace(/,$/, '') || '(none)');
+}
+/**
+ * Siblings that are one component repeated, announced BEFORE they print. This is a note on top of
+ * the full spec, never a replacement for it: every row still prints completely, and the differences
+ * are computed from those printed lines, so nothing can differ without being listed.
+ */
+function repeatNotes(blocks, pad) {
+  const groups = new Map();
+  for (const { node, lines } of blocks) {
+    const own = lines.filter((l) => !l.trimStart().startsWith('↻'));
+    if (own.filter(isLayer).length < 3) continue; // an icon or a label is not worth a component
+    // Instances of one component may be styled differently (that is what variants are). Plain frames
+    // have no such guarantee, so they only count as repeats when every styling line is identical.
+    const shape = own.map((l) => {
+      if (isLayer(l)) return l.replace(/• .* \[([A-Z_]+)\].*$/s, '$1');
+      if (node.componentId || /^ *(of "|props:)/.test(l)) return l.replace(/^( *)("|[^=\s"]*).*$/s, '$1$2');
+      return l.replace(/^( *)".*" (fontSize=.*)$/s, '$1$2');
+    });
+    const key = JSON.stringify([node.componentId || node.type, shape]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(own);
+  }
+  const out = [];
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const diffs = [];
+    let layer = '';
+    group[0].forEach((line, i) => {
+      if (isLayer(line)) layer = layerName(line);
+      const at = group.map((g) => g[i]);
+      if (at.every((l) => l === at[0])) return;
+      // A text layer is named after its text, which has its own line; only its size is news here.
+      if (i && isLayer(line) && / \[TEXT\] /.test(line)) {
+        const sizes = at.map((l) => l.replace(/^.* \[TEXT\] /s, ''));
+        if (sizes.some((x) => x !== sizes[0])) diffs.push(`${pad}      ${layer} size: ${sizes.join(' | ')}`);
+        return;
+      }
+      diffs.push(`${pad}      ${i === 0 ? 'the layer itself' : layer}: ${differingParts(at).join(' | ')}`);
+    });
+    const what = `${pad}    ↻ ${group.length}× same structure, starting at "${layerName(group[0][0])}" — one component, rendered from data.`;
+    out.push(diffs.length ? `${what} In order, they differ ONLY in:` : `${what} They are identical.`, ...diffs);
+  }
+  return out;
+}
+
+/** What the designers wrote about the components in use. */
+function componentNotes() {
+  const notes = new Set();
+  for (const id of usedComponents) {
+    const c = library.components[id];
+    if (!c) continue;
+    const set = library.componentSets[c.componentSetId];
+    for (const [owner, label] of [
+      [set, set && set.name],
+      [c, set ? `${set.name} (${c.name})` : c.name],
+    ]) {
+      if (!owner) continue;
+      const links = (owner.documentationLinks || []).map((l) => l && l.uri).filter(Boolean);
+      const text = [(owner.description || '').trim().replace(/\s+/g, ' '), ...links].filter(Boolean).join(' — ');
+      if (text) notes.add(`${label}: ${text}`);
+    }
+  }
+  return [...notes];
 }
 
 /** Print `n` and its subtree into `out`, one entry per line. */
@@ -692,7 +893,10 @@ function walk(n, ind, d, inInstance, parent, out) {
       `"${n.characters}" fontSize=${s.fontSize} weight=${s.fontWeight} lineHeight=${Math.round((s.lineHeightPx || 0) * 10) / 10} letterSpacing=${Math.round((s.letterSpacing || 0) * 100) / 100}${opt.length ? ' ' + opt.join(' ') : ''}${suggestText(s)}`,
     );
   }
+  extra.push(...interactionLines(n));
+  if (n.type === 'COMPONENT') usedComponents.add(n.id);
   if (n.type === 'INSTANCE') {
+    usedComponents.add(n.componentId);
     const of = componentName(n.componentId);
     const props = instanceProps(n);
     if (props || (of && of !== n.name)) {
@@ -708,7 +912,14 @@ function walk(n, ind, d, inInstance, parent, out) {
     out.push(`${pad}    … ${kids.length} child layer(s) not shown (--depth)`);
     return;
   }
-  for (const c of kids) walk(c, ind + 1, d - 1, dsCtx, n, out);
+  const blocks = kids.map((c) => {
+    const lines = [];
+    walk(c, ind + 1, d - 1, dsCtx, n, lines);
+    return { node: c, lines };
+  });
+  // A component set's children are its states, not rows of data.
+  if (n.type !== 'COMPONENT_SET') out.push(...repeatNotes(blocks, pad));
+  for (const b of blocks) for (const line of b.lines) out.push(line);
 }
 
 (async () => {
@@ -732,6 +943,7 @@ function walk(n, ind, d, inInstance, parent, out) {
     process.exit(1);
   }
   library = { components: entry.components || {}, componentSets: entry.componentSets || {} };
+  await nameDestinations(entry.document);
   console.log(`\n=== ${entry.document.name} (${nodeId}) in ${fileKey} ===`);
   const spacingLegend = SPACING_TOKENIZED
     ? '        gap/pad ✓bound = bound to a spacing variable | ⚠LITERAL = hardcoded | ⚠OFF-GRID = not on the ramp\n'
@@ -745,9 +957,13 @@ function walk(n, ind, d, inInstance, parent, out) {
   console.log(
     'Legend: ✓bound = bound to a Figma variable (reference the token) | ⚠LITERAL = hardcoded (VERIFY!)\n' +
       exactLegend +
+      (Object.keys(variableNames).length
+        ? '        figma:X = the variable\'s real name in Figma | (same name) = the code token named like it: prefer it\n'
+        : '') +
       spacingLegend +
       '        fills[N] = MULTI-FILL, listed bottom→top: they composite, so no single paint is the color\n' +
       '        W×H FILL×HUG = sizing per axis (none = fixed) | @x,y = offset in parent | no justify/align = start\n' +
+      '        ↻ = siblings that repeat, with everything that differs between them; each one still prints in full\n' +
       `        (HIDDEN) = does not render, contents ${showHidden ? 'shown because of --hidden' : 'skipped; --hidden prints them'}\n`,
   );
   const defs = entry.document.componentPropertyDefinitions;
@@ -802,6 +1018,16 @@ function walk(n, ind, d, inInstance, parent, out) {
       `\n⚠ ${uniqStale.length} value(s) bound to variables MISSING from your variables export — your token pipeline is behind the design file. Re-export the variables from Figma and re-run \`${TOKENS_BUILD_CMD}\`; until then these were matched by value, which can tie:`,
     );
     for (const l of uniqStale) console.log('   - ' + l);
+  }
+  if (unnamedTies.size) {
+    console.log(
+      `\nℹ ${unnamedTies.size} variable(s) fit several tokens and have no known name. To settle most of them for good (colors that only appear inside icons stay unnamed): call the Figma MCP's get_design_context once on this node, then run \`node ${rel(path.join(__dirname, 'figma-learn.js'))}\`.`,
+    );
+  }
+  const notes = componentNotes();
+  if (notes.length) {
+    console.log("\n## Designers' notes on the components used here:");
+    for (const l of notes) console.log('   - ' + l);
   }
   const gotchas = Array.isArray(cfg.gotchas) ? cfg.gotchas : [];
   if (gotchas.length) {

@@ -41,6 +41,7 @@ const DEFAULTS = {
   paths: {
     tokensDir: null, // generated token modules, e.g. 'src/theme/tokens'
     variablesExport: 'figma-variables', // where the Figma variables export is dropped
+    variableNames: 'figma-variable-names.json', // variable id -> name, learned by figma-learn.js
     iconRegistry: null, // e.g. 'src/components/icons/registry.generated.json'
     graphicsDir: null, // e.g. 'src/assets/graphics'
     renderDir: '/tmp/figma-renders', // PNGs for visual compare

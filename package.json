@@ -10,6 +10,7 @@
   },
   "scripts": {
     "figma:extract": "node scripts/figma-extract.js",
+    "figma:learn": "node scripts/figma-learn.js",
     "figma:render": "node scripts/figma-render.js",
     "figma:pixel": "node scripts/figma-pixel.js",
     "figma:icon": "node scripts/figma-icon.js",
