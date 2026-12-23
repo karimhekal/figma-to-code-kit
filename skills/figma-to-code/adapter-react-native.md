@@ -1,7 +1,7 @@
 # Adapter: React Native
 
-How the extracted spec becomes React Native code. Read [`core.md`](core.md) first — it holds
-the Figma truths this file assumes. [`SKILL.md`](SKILL.md) is the ordered workflow; this file
+How the extracted spec becomes React Native code. [`core.md`](core.md) holds
+the Figma truths this file assumes. [`workflow.md`](workflow.md) is the ordered workflow; this file
 is step 3 (BUILD) plus the RN-specific parts of step 4 (RENDER & COMPARE).
 
 Every concrete name below comes from `figma-kit.config.json`: the spacing ramp reference from

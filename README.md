@@ -24,36 +24,39 @@ All three are solvable by reading the Figma file properly — the REST API expos
 
 ## Why not just use the Figma MCP server?
 
-Use both — they're good at different things. But if you're picking one backbone for fidelity work, here's the honest comparison as of August 2026:
+You can, and it may be the better choice for you. Here's the comparison as of December 2026:
 
 | | This kit (REST) | Official Figma MCP |
 |---|---|---|
 | **Bound vs literal** | `boundVariables` on the nodes endpoint → every colour, radius and stroke flagged ✓bound or ⚠LITERAL, with a tally of the literals | Visible in the generated code: a bound value is `var(--name, value)`, a hardcoded one is bare. No tally |
-| **Variant/state matrix** | `componentPropertyDefinitions` — every axis and prop enumerated | No extraction tool for it |
-| **Context cost** | About the same. See [measured](#measured-against-the-mcp) | About the same |
+| **Variant/state matrix** | `componentPropertyDefinitions` — every axis and prop enumerated | Also returned: on the 9-state component set we tried, all nine came back as props |
+| **Token cost** | About 6% more in our test. See [measured](#measured-against-the-mcp) | Lowest in our test |
 | **Repeated rows** | Printed in full, with a note saying they repeat and listing every difference | Sometimes extracted into one component with props |
 | **Interactions, designer notes** | Printed with the layer they belong to | Interactions need a second call; notes are included |
 | **Output framework** | Framework-agnostic data; your adapter maps it | Always React + Tailwind — [`clientFrameworks` doesn't change it](https://developers.figma.com/docs/figma-mcp-server/server-returning-web-code) |
 | **Visual verification** | Images endpoint at scale 0.01–4× → pixel-diff loop | `get_screenshot` has no documented scale or fidelity contract |
 | **Headless / CI** | Personal access token, fully scriptable | Remote server is OAuth-only; PATs rejected, no CI story |
-| **Rate limits** | Per minute on Dev/Full seats; a View/Collab token can be locked out for days | Dev 200–600 calls/**day**, Full 5,000–10,000/**day** on paid plans, View/Collab 20/**month** ([limits](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/), December 2026) |
+| **Rate limits** | Per minute on Dev/Full seats; a View/Collab token can be locked out for days | Dev 200–600 calls/**day**, Full 5,000–10,000/**day** on paid plans, Starter plan and View/Collab seats 20/**month** ([limits](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/), December 2026) |
 | **Variable *names*** | Two ways, no Enterprise plan: **exact** code references from a variables export of the *same* library, or real Figma names learned once from MCP replies by [`figma-learn`](docs/COMMANDS.md#figma-learnjs--real-variable-names-without-an-export) | ✅ Printed directly |
 | **Component reuse** | Config-driven instance→component map | ✅ Code Connect integration is genuinely better ([Figma's eval](https://www.figma.com/blog/the-benefits-of-code-connect-in-mcp/): −29.5% tokens, −19.6% task time) |
 | **Maintenance** | You own ~5k lines of scripts (~1.6k for the extract/render/measure core, the rest optional) | Figma maintains it |
 
-**The short version:** choose on workflow, not on tokens. The MCP names variables with no setup and has Code Connect. The kit gives you your own code's token references, spacing checks against your ramp, the full state matrix, measured visual comparison, framework-neutral output that you can filter before the agent reads it, and headless use.
+**The short version:** in our test both built equally accurate screens, and the MCP alone used slightly fewer tokens. If you have a paid Dev or Full seat and want no setup, the MCP alone is a good choice. Pick the kit when MCP calls are limited (about 20 a month on a Starter plan or a View/Collab seat), when you want your own code's token references and spacing checks, or when it has to run headless.
 
 ### Measured against the MCP
 
-Three production app screens, December 2026. One run each, so treat small differences as a tie.
+Three production React Native screens, each built from scratch by a fresh agent with each setup, December 2026. A script scored every rendered build against the raw Figma data: position, size, text metrics, colours, radii, icons and images.
 
-| Screen | Kit: `figma-extract` | MCP: `get_design_context` |
-|---|---|---|
-| Bottom sheet, 68 visible layers | ~10k tokens | ~11k |
-| List screen, 141 layers | ~17k | ~14k |
-| Dense timeline, 290 layers | ~33k | ~33k |
+| Setup | Bottom sheet (117 checks) | List (326) | Dense timeline (718) | Token cost, all three |
+|---|---|---|---|---|
+| MCP alone, with Figma's own skill | 100% | 100% | 95.4% | lowest |
+| **Kit with the short guide** | 100% | 100% | 95.4% | +6% |
+| Kit with the long guides always read (the previous setup) | 100% | 100% | 95.4% | +14% |
+| MCP plus this kit's skill and checking scripts | 100% | 100% | 95.1% | +18% |
 
-MCP figures are the growth in the session's recorded input tokens and include the screenshot (roughly 0.5k; a `figma-render` image costs the kit about the same). Kit figures are estimates: output size divided by 2.1 characters per token, the ratio recorded when an earlier version's output for the first screen was read in the same session. About 17% of each is variable names, repeat notes, interactions and designer notes. Instructions are extra on both sides: roughly 8k for this kit's three skill docs, and under 7k for Figma's skill plus five tool definitions.
+- Token cost weighs cache writes at 1.25×, cache reads at 0.1× and output at 5× an input token.
+- Most misses on the timeline were the same in every setup: a font the project replaces on purpose, or limits of the scorer.
+- **How far to trust it:** one run per setup per screen, so a gap of 5–10% may be chance. Builds were rendered in a browser, in one mode, not on a device. Every agent was told to match the design exactly. The shipped guide has a few lines the tested one didn't: `✓exact`, out-of-date exports, the Code Connect and showcase steps, and where the spec file is saved.
 
 Worth noting: the most-adopted third-party Figma MCP server ([Framelink](https://github.com/GLips/Figma-Context-MCP), ~15.7k stars) works by *wrapping the REST API and simplifying the response* — the same architecture as this kit, served over MCP. Compact structured extraction is the approach that keeps winning; this kit just gives you the pieces directly, and doesn't stop you from also pointing the MCP at the same file when you want a variable name.
 
@@ -62,7 +65,7 @@ Worth noting: the most-adopted third-party Figma MCP server ([Framelink](https:/
 **Good fit:**
 - A design system with variables actually bound to values (run the health check below — it's measurable)
 - Fidelity matters enough that "close enough" gets sent back
-- Non-web targets — React Native, SwiftUI, Compose — where the MCP's React+Tailwind output is a translation step
+- Non-web targets — React Native, SwiftUI, Compose — where you'd rather start from neutral values than from React+Tailwind (in our React Native test, translating it cost the MCP nothing in accuracy)
 - You want the loop to run in CI, or across many components in a batch
 
 **Poor fit:**
@@ -147,11 +150,12 @@ node scripts/figma-extract.js <a-core-component-node-id>
 
 ## The skill
 
-`skills/figma-to-code/` is a [Claude Code](https://claude.com/claude-code) skill (it works as plain instructions for any agent). It's deliberately split three ways so the knowledge doesn't rot:
+`skills/figma-to-code/` is a [Claude Code](https://claude.com/claude-code) skill (it works as plain instructions for any agent). The agent reads one short page; the other files are opened only when it needs them:
 
+- **`SKILL.md`** — the short guide, enough for most work: read the design once in full, reuse then build, compare before finishing.
+- **`workflow.md`** — the same steps in detail, with the config fields each one uses.
 - **`core.md`** — universal Figma truths. Instance overrides beat variant labels. A `BOOLEAN_OPERATION` paints with its own fill. Hidden layers are in the file but not on the screen. Republished files renumber every node id. These are true against any Figma file, forever.
 - **`adapter-react-native.md`** — framework rules. Auto-layout→flexbox, gap-never-margins, the `react-native-svg` capability boundary, artboard scaling instead of `cover`. Swap in an adapter for your framework; there's a guide for writing one.
-- **`SKILL.md`** — the spine. Reads your config, runs the Definition of Done: reuse → extract → bind → build → render & compare → gate.
 
 Nothing project-specific is written in prose. That's on purpose: prose can't be validated, and it silently goes stale. Config can be checked by a script.
 

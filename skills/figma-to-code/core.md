@@ -4,7 +4,7 @@ Everything here is true of **any** Figma file, on any plan, in any framework. Mo
 learned by shipping something wrong first. Read this before the framework adapter; the
 adapter assumes you know it.
 
-Companion files: [`SKILL.md`](SKILL.md) (the ordered workflow) and
+Companion files: [`SKILL.md`](SKILL.md) (the short guide), [`workflow.md`](workflow.md) (each step in detail) and
 `adapter-<framework>.md` (e.g. [`adapter-react-native.md`](adapter-react-native.md)).
 
 ---
@@ -62,7 +62,7 @@ Two cases still fall back to matching the **resolved value** against the generat
 and a value match can tie: an unbound `⚠LITERAL` (nothing to resolve), and a bound value whose
 variable is missing from the export (printed as such, and tallied at the end — the export is
 behind the design; re-export and re-run the token build). When a suggestion is a tie, prefer the
-token scoped to the component over a mode-agnostic palette step (see `SKILL.md` step 2).
+token scoped to the component over a mode-agnostic palette step (see `workflow.md` step 2).
 
 ## 5. Instances get overridden — the bound value is the truth, the name is a hint
 

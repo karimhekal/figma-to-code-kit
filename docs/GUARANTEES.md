@@ -146,7 +146,7 @@ ramp entry it says so explicitly — *confirm with design (do NOT invent; use a 
 of quietly emitting a font size.
 
 `tokens.typography.forbiddenProps` lets a project name the props nobody may hand-set, with the reason
-recorded beside it in the config the agent reads at the start of every task. Start it empty; add a
+recorded beside it in the config. Start it empty; add a
 prop only after a real rendering problem forces the rule.
 
 ## 8. Keep every theme working

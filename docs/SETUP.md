@@ -395,7 +395,7 @@ by the validation you already run, with no network and no secret.
 
 Do not roll the kit out across a backlog before one component has been through the whole loop.
 Pick something with real variants — a button or an input, not a divider — and run the skill's
-Definition of Done:
+Definition of Done ([`workflow.md`](../skills/figma-to-code/workflow.md)):
 
 1. **Reuse** — check the component barrel first. The best implementation is the one that already
    exists.
@@ -486,6 +486,7 @@ you specifically need a variable's name.
 
 - [COMMANDS.md](COMMANDS.md) — every script, its flags, and what it prints
 - [CONFIG.md](CONFIG.md) — every config field and how to obtain its value
-- [`skills/figma-to-code/SKILL.md`](../skills/figma-to-code/SKILL.md) — the workflow your agent follows
-  once setup is done; [`core.md`](../skills/figma-to-code/core.md) is the universal Figma knowledge
+- [`skills/figma-to-code/SKILL.md`](../skills/figma-to-code/SKILL.md) — the short guide your agent follows
+  once setup is done; [`workflow.md`](../skills/figma-to-code/workflow.md) has each step in detail and
+  [`core.md`](../skills/figma-to-code/core.md) is the universal Figma knowledge
   behind it
