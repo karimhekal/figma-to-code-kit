@@ -88,6 +88,13 @@ a suggested code reference on the styled values. No `justify`/`align` printed me
 **Read `props:` on every instance.** It is the variant the design is showing (`State=Disabled`).
 Pass those props to the code component instead of assuming the default.
 
+**Do not pipe the output through `head` or `grep` when building.** What gets cut is the detail you
+will be sent back for. If a screen is too big, extract it section by section.
+
+**`↻` means build one component.** The rows after it repeat, and the note lists every difference:
+those are the props. `interaction:` lines are behaviour to implement; designers' notes at the end
+are constraints on how a component is meant to be used.
+
 **The state matrix is the contract.** For a component set the extractor prints
 `COMPONENT PROPERTIES (states & props)` first: every variant axis with all its options, plus
 boolean / text / instance-swap props. Implement **every** state and **every** prop — in code
@@ -106,6 +113,11 @@ single most common way a component comes back from review.
   matched by resolved value, so two tokens can tie: **prefer the component's OWN token set over
   a palette token.** Palette tokens are usually mode-agnostic, and picking one that happens to
   equal the current mode's value silently breaks the other mode.
+- **`figma:X` is the variable's real name; `(same name)` is the token to use.** It matches on value
+  and on name. If the name matches no candidate, use it to judge which candidate means the same.
+- **Several candidates and no `figma:` name? Learn it instead of guessing.** If the official Figma
+  MCP is connected, call `get_design_context` once on the screen, run `node scripts/figma-learn.js`,
+  and extract again. Once per screen at most: a View seat gets 20 MCP calls a month.
 - **`bound to a variable missing from your export` is a pipeline defect, not a code decision.**
   The design gained a variable your generated tokens have never seen. Re-export the variables
   and re-run the token build (`commands.tokensBuild`), then re-extract — do not paste the

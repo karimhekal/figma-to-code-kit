@@ -133,6 +133,7 @@ repo]** when the project already has these directories, **[convention]** when yo
 |---|---|---|---|
 | `paths.tokensDir` | string \| null | `null` | Both token builds refuse to run — they have nowhere to write. |
 | `paths.variablesExport` | string | `figma-variables` | Searched **recursively** for export files; Figma exports into subfolders. |
+| `paths.variableNames` | string | `figma-variable-names.json` | Variable names learned by `figma-learn`. No file = names are not printed. |
 | `paths.iconRegistry` | string \| null | `null` | `figma-icon` needs `--out` per call. |
 | `paths.graphicsDir` | string \| null | `null` | `figma-asset` needs `--out` per call. |
 | `paths.renderDir` | string | `/tmp/figma-renders` | Renders are scratch files; keeping them out of the repo is the point. |
